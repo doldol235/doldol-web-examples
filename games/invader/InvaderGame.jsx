@@ -14,11 +14,12 @@ const BULLET_WIDTH = 4
 const BULLET_HEIGHT = 12
 const BULLET_SPEED = 300 // px/秒
 
-const ENEMY_COLUMNS = 5
+const ENEMY_GAP = 10
+const ENEMY_SHOT_INTERVAL_MS = 2_000
+const ENEMY_BULLET_WIDTH = 5
+const ENEMY_BULLET_HEIGHT = 12
+const ENEMY_BULLET_SPEED = 160 // px/秒
 const ENEMY_ROWS = 2
-const ENEMY_WIDTH = 28
-const ENEMY_HEIGHT = 20
-const ENEMY_COLUMN_SPACING = 38
 const ENEMY_ROW_SPACING = 30
 const ENEMY_START_Y = 68
 const ENEMY_ONE_WAY_MS = 5_000
@@ -32,38 +33,53 @@ const BONUS_CROSSING_MS = 4_000
 const BONUS_POINTS = 300
 
 const POINTS_PER_SPEED_UP = 100
-const FORMATION_WIDTH =
-    (ENEMY_COLUMNS - 1) * ENEMY_COLUMN_SPACING + ENEMY_WIDTH
 
-const INITIAL_ENEMIES = Array.from(
-    { length: ENEMY_COLUMNS * ENEMY_ROWS },
-    (_, id) => ({
+const MAX_ROUNDS = 4
+
+function createFormation(round) {
+    const columns = 5
+    const rows = round + 1
+    const width = 28 - (round - 1) * 3
+    const height = 20 - (round - 1) * 2
+    const formationWidth = columns * width + (columns - 1) * ENEMY_GAP
+
+    const enemies = Array.from({ length: columns * rows 
+    }, (_, id) => ({
         id,
-        x: (id % ENEMY_COLUMNS) * ENEMY_COLUMN_SPACING,
-        y: Math.floor(id / ENEMY_COLUMNS) * ENEMY_ROW_SPACING,
-        width: ENEMY_WIDTH,
-        height: ENEMY_HEIGHT,
-    }),
-)
+        x: (id % columns) * (width + ENEMY_GAP),
+        y: Math.floor(id / columns) * ENEMY_ROW_SPACING,
+        width,
+        height,
+    }))
+
+    return { enemies, formationWidth }
+}
 
 const INITIAL_GAME = {
+    ...createFormation(1),
+    round: 1,
+    roundStartedAtMs: 0,
+    cleared: false,
+    gameOver: false,
     playerX: (BOARD_WIDTH - PLAYER_WIDTH) / 2,
     bullet: null,
-    enemies: INITIAL_ENEMIES,
+    enemyBullets: [],
+    nextEnemyShotAtMs: ENEMY_SHOT_INTERVAL_MS,
     score: 0,
     elapsedMs: 0,
     forwardProgress: 0,
     defeatedBonusCycle: null,
 }
 
-function getEnemyPosition(enemy, { elapsedMs, forwardProgress }) {
+function getEnemyPosition(enemy, { elapsedMs, roundStartedAtMs, forwardProgress, formationWidth }) {
     // 片道5秒で 0 → 1、次の5秒で 1 → 0 に戻る
-    const phase = (elapsedMs % (ENEMY_ONE_WAY_MS * 2)) / ENEMY_ONE_WAY_MS
+    const roundElapsedMs = elapsedMs - roundStartedAtMs
+    const phase = (roundElapsedMs % (ENEMY_ONE_WAY_MS * 2)) / ENEMY_ONE_WAY_MS
     const progress = 1 - Math.abs(1 - phase)
 
     return {
         ...enemy,
-        x: enemy.x + (BOARD_WIDTH - FORMATION_WIDTH) * progress,
+        x: enemy.x + (BOARD_WIDTH - formationWidth) * progress,
         y: enemy.y + ENEMY_START_Y + Math.floor(forwardProgress),
     }
 }
@@ -99,17 +115,80 @@ function overlaps(a, b) {
     )
 }
 
+function getPlayerPosition(playerX) {
+    return {
+        x: playerX,
+        y: PLAYER_Y,
+        width: PLAYER_WIDTH,
+        height: PLAYER_HEIGHT,
+    }
+}
+
+function advanceEnemyAttack(game, frameElapsedMs) {
+    const player = getPlayerPosition(game.playerX)
+    const distance = ENEMY_BULLET_SPEED * (frameElapsedMs / 1000)
+
+    const enemyBullets = game.enemyBullets
+        .map((bullet) => ({ ...bullet, y: bullet.y + distance }))
+        .filter((bullet) => bullet.y < BOARD_HEIGHT)
+
+    if (enemyBullets.some((bullet) => overlaps(bullet, player))) {
+        return { ...game, enemyBullets, gameOver: true }
+    }
+
+    if (game.elapsedMs < game.nextEnemyShotAtMs || game.enemies.length === 0) {
+        return { ...game, enemyBullets }
+    }
+
+    const playerCenterX = player.x + player.width / 2
+    const distanceToPlayer = (enemy) =>
+        Math.abs(enemy.x + enemy.width / 2 - playerCenterX)
+
+    const shooter = game.enemies
+        .map((enemy) => getEnemyPosition(enemy, game))
+        .reduce((closest, enemy) => {
+            if (enemy.y > closest.y) return enemy
+
+            if (
+                enemy.y === closest.y &&
+                distanceToPlayer(enemy) < distanceToPlayer(closest)
+            ) {
+                return enemy
+            }
+
+            return closest
+        })
+
+    const bullet = {
+        x: shooter.x + (shooter.width - ENEMY_BULLET_WIDTH) / 2,
+        y: shooter.y + shooter.height,
+        width: ENEMY_BULLET_WIDTH,
+        height: ENEMY_BULLET_HEIGHT,
+    }
+
+    return {
+        ...game,
+        enemyBullets: [...enemyBullets, bullet],
+        nextEnemyShotAtMs: game.elapsedMs + ENEMY_SHOT_INTERVAL_MS,
+    }
+}
+
 function advanceGame(game, frameElapsedMs) {
+    if (game.cleared||game.gameOver) return game
     const speedUpCount = Math.floor(game.score / POINTS_PER_SPEED_UP)
     const enemyStepMs = Math.max(1_000, 10_000 - speedUpCount * 1_000)
 
-    const next = {
-        ...game,
-        elapsedMs: game.elapsedMs + frameElapsedMs,
-        forwardProgress: game.forwardProgress + frameElapsedMs / enemyStepMs,
-    }
+    const next = advanceEnemyAttack(
+        {
+            ...game,
+            elapsedMs: game.elapsedMs + frameElapsedMs,
+            forwardProgress: 
+                game.forwardProgress + frameElapsedMs / enemyStepMs,
+        },
+        frameElapsedMs,
+    )
 
-    if (game.bullet === null) return next
+    if (next.gameOver || game.bullet === null) return next
 
     const bullet = {
         ...game.bullet,
@@ -121,11 +200,30 @@ function advanceGame(game, frameElapsedMs) {
     )
 
     if (hitEnemy) {
-        return {
+        const remainingEnemies = game.enemies.filter(
+            (enemy) => enemy.id !== hitEnemy.id,
+        )
+        const afterHit = {
             ...next,
             bullet: null,
-            enemies: game.enemies.filter((enemy) => enemy.id !== hitEnemy.id),
+            enemies: remainingEnemies,
             score: game.score + ENEMY_POINTS,
+        }
+
+        if (remainingEnemies.length > 0) return afterHit
+
+        if (game.round === MAX_ROUNDS) {
+            return { ...afterHit, cleared: true}
+        }
+
+        return {
+            ...afterHit,
+            ...createFormation(game.round + 1),
+            round: game.round + 1,
+            roundStartedAtMs: next.elapsedMs,
+            forwardProgress: 0,
+            enemyBullets: [],
+            nextEnemyShotAtMs: next.elapsedMs + ENEMY_SHOT_INTERVAL_MS,
         }
     }
 
@@ -148,8 +246,12 @@ function advanceGame(game, frameElapsedMs) {
 
 export default function InvaderGame() {
     const [game, setGame] = useState(INITIAL_GAME)
+    const [started, setStarted] = useState(false)
+    const finished = game.cleared || game.gameOver
 
     useEffect(() => {
+        if (!started || finished) return
+
         const animation = {
             previousTime: performance.now(),
             frameId: null,
@@ -165,9 +267,10 @@ export default function InvaderGame() {
 
         animation.frameId = requestAnimationFrame(animate)
         return () => cancelAnimationFrame(animation.frameId)
-    }, [])
+    }, [started, finished])
 
     function handleKeyDown(event) {
+        if (finished) return
         if (event.code === 'Space') {
             event.preventDefault()
             if (event.repeat) return
@@ -206,25 +309,49 @@ export default function InvaderGame() {
     const bonus = getBonusPosition(game)
 
     return (
-        <section>
-            <h1>インベーダー風シューティングゲーム</h1>
-            <p>盤面をクリックし、← → で移動、スペースで発射します。</p>
-            <p>スコア：{game.score}点 / 残りの通常敵：{enemies.length}体</p>
+        <section className="invader-game">
+            {!started && (
+                <div className="game-start">
+                    <h2>ゲームスタート</h2>
+                    <p>全4ラウンドの敵を倒そう</p>
+                    <p>← → で移動、スペースで発射</p>
+                    <button type="button" onClick={() => setStarted(true)}>
+                        スタート
+                    </button>
+                </div>
+            )}
 
-            <InvaderBoard
-                width={BOARD_WIDTH}
-                height={BOARD_HEIGHT}
-                player={{
-                    x: game.playerX,
-                    y: PLAYER_Y,
-                    width: PLAYER_WIDTH,
-                    height: PLAYER_HEIGHT,
-                }}
-                enemies={enemies}
-                bullet={game.bullet}
-                bonus={bonus}
-                onKeyDown={handleKeyDown}
-            />
+            {started && !finished && (
+                <>
+                    <p>
+                        ラウンド {game.round} / {MAX_ROUNDS}
+                        {' ・ '}スコア：{game.score}点
+                        {' ・ '}残りの通常敵:{enemies.length}体
+                    </p>
+                    <InvaderBoard
+                        width={BOARD_WIDTH}
+                        height={BOARD_HEIGHT}
+                        player={getPlayerPosition(game.playerX)}
+                        enemies={enemies}
+                        bullet={game.bullet}
+                        enemyBullets={game.enemyBullets}
+                        bonus={bonus}
+                        onKeyDown={handleKeyDown}
+                    />
+                </>
+            )}
+            
+            {started && finished && (
+                <div className="game-result">
+                    <h2>{game.cleared ? 'ゲームクリア！' : 'ゲームオーバー'}</h2>
+                    <p>最終スコア：{game.score}点</p>
+                    <button type="button" onClick={() => {setGame(INITIAL_GAME)
+                        setStarted(false)}}
+                    >
+                        スタート画面に戻る
+                    </button>
+                </div>
+            )}
         </section>
     )
 }

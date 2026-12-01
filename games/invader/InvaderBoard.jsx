@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+
 function objectStyle({x, y, width, height}) {
     return {
         position: 'absolute',
@@ -8,17 +10,25 @@ function objectStyle({x, y, width, height}) {
     }
 }
 
-export default function InvaderBpard({
+export default function InvaderBoard({
     width,
     height,
     player,
     enemies,
     bullet,
+    enemyBullets,
     bonus,
     onKeyDown,
 }) {
+    const boardRef = useRef(null)
+
+    useEffect(() => {
+        boardRef.current?.focus({ preventScroll: true })
+    }, [])
+
     return (
         <div
+            ref={boardRef}
             tabIndex={0}
             aria-label="シューティングゲームの盤面"
             onKeyDown={onKeyDown}
@@ -47,13 +57,19 @@ export default function InvaderBpard({
                 <div
                     style={{
                         ...objectStyle(bonus),
-                        lineHeight: '${bonus.height}px',
+                        lineHeight: `${bonus.height}px`,
                         textAlign: 'center',
                     }}
                 >
                     🛸
                 </div>
             )}
+            {enemyBullets.map((enemyBullet, index) => (
+                <div
+                    key={index}
+                    style={{ ...objectStyle(enemyBullet), background: '#ff5252' }}
+                />
+            ))}
         </div>
     )
 }
