@@ -1,0 +1,50 @@
+.game {
+  width: min(340px, calc(100vw - 32px));
+  margin: 40px auto;
+  text-align: center;
+  font-family: system-ui, sans-serif;
+}
+
+.game-message {
+  font-weight: 700;
+}
+
+.game-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.game-cell {
+  aspect-ratio: 1;
+  border: 1px solid #68756f;
+  border-radius: 8px;
+  background: #f6f4ec;
+  color: #182c28;
+  font-size: 2.5rem;
+  cursor: pointer;
+}
+
+.game-cell[data-mark="〇"] {
+  color: #176b59;
+}
+
+.game-cell[data-mark="×"] {
+  color: #a33c28;
+}
+
+.game-cell.win {
+  background: #c9e7b3;
+}
+
+.game-cell:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.game-reset {
+  margin-top: 16px;
+  padding: 8px 20px;
+  font: inherit;
+  cursor: pointer;
+}
